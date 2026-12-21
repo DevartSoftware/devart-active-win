@@ -196,6 +196,44 @@ std::wstring EnumerateChildren(IUIAutomationElement* parentElement, TreeScope sc
     return res;
 }
 
+// TD-1778: EnumerateChildren does not find the URL of the active tab in Opera: it stops at the hidden
+// Speed Dial document (chrome://startpage/) or at the outer "Address bar" edit that has an empty value.
+// The address of the active tab is in the nested edit with class AddressTextfieldView.
+std::wstring getOperaUrl(IUIAutomationElement* window) {
+    std::wstring res;
+    IUIAutomationCondition* classCondition = NULL;
+    VARIANT prop;
+    prop.vt = VT_BSTR;
+    prop.bstrVal = SysAllocString(L"AddressTextfieldView");
+
+    HRESULT hr = automation->CreatePropertyCondition(UIA_ClassNamePropertyId, prop, &classCondition);
+    SysFreeString(prop.bstrVal);
+    if (FAILED(hr) || !classCondition) {
+        return res;
+    }
+
+    IUIAutomationElement* addressField = NULL;
+    hr = window->FindFirst(TreeScope_Descendants, classCondition, &addressField);
+    classCondition->Release();
+    if (FAILED(hr) || !addressField) {
+        return res;
+    }
+
+    IUIAutomationValuePattern* valPattern = NULL;
+    hr = addressField->GetCurrentPatternAs(UIA_ValuePatternId, IID_IUIAutomationValuePattern, (void**)&valPattern);
+    addressField->Release();
+    if (SUCCEEDED(hr) && valPattern) {
+        BSTR value = NULL;
+        if (SUCCEEDED(valPattern->get_CurrentValue(&value)) && value) {
+            res = value;
+        }
+        SysFreeString(value);
+        valPattern->Release();
+    }
+
+    return res;
+}
+
 BOOL CALLBACK enumChildWindowsProc(HWND hwnd, LPARAM lParam) {
     DWORD processId = getProcessId(hwnd);
 
@@ -250,7 +288,12 @@ std::wstring getBrowserUrl(HWND hwnd, const std::wstring& processName) {
     HRESULT hr = automation->ElementFromHandle(hwnd, &elem);
     if (SUCCEEDED(hr) && elem)
     {
-        url = EnumerateChildren(elem, (TreeScope)(TreeScope::TreeScope_Element | TreeScope::TreeScope_Children));
+        if (processName == L"Opera Internet Browser") {
+            url = getOperaUrl(elem);
+        }
+        if (url.empty()) {
+            url = EnumerateChildren(elem, (TreeScope)(TreeScope::TreeScope_Element | TreeScope::TreeScope_Children));
+        }
     }
     if (elem) {
         elem->Release();
